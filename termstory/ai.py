@@ -1,5 +1,6 @@
 import json
 import logging
+import sqlite3
 import urllib.request
 import urllib.error
 import threading
@@ -114,12 +115,11 @@ def _get_project_context_from_db(project_name: str) -> Optional[str]:
         row = cursor.fetchone()
         if row:
             return row[0]
-    except Exception:
-        logger.warning(
+    except sqlite3.Error:
+        logger.exception(
             "_get_project_context_from_db: failed to fetch project context for %r; "
             "returning None.",
             project_name,
-            exc_info=True,
         )
     finally:
         if conn is not None:
@@ -138,11 +138,10 @@ def _get_all_active_project_contexts() -> List[tuple]:
         cursor.execute("SELECT name, project_context FROM projects WHERE project_context IS NOT NULL AND project_context != ''")
         rows = cursor.fetchall()
         return rows
-    except Exception:
-        logger.warning(
+    except sqlite3.Error:
+        logger.exception(
             "_get_all_active_project_contexts: failed to fetch project contexts; "
             "returning empty list.",
-            exc_info=True,
         )
         return []
     finally:
@@ -246,7 +245,10 @@ def _send_llm_request(
                     if result.startswith("'") and result.endswith("'"):
                         result = result[1:-1]
                     result_box.append(result)
-            except Exception as e:
+            except (urllib.error.URLError, json.JSONDecodeError,
+                    KeyError, IndexError, TypeError,
+                    UnicodeDecodeError, socket.timeout, OSError) as e:
+                logger.exception("LLM request failed")
                 error_box.append(e)
 
         worker_thread = threading.Thread(target=_worker, daemon=True)
@@ -318,12 +320,12 @@ def _send_llm_request(
                                 if len(body_str) > 200:
                                     body_str = body_str[:200] + "..."
                                 _local_ai_state.last_error = f"HTTP Error {e.code}: {body_str}"
-                        except Exception:
+                        except (json.JSONDecodeError, TypeError, KeyError):
                             body_str = " ".join(raw_body.split())
                             if len(body_str) > 200:
                                 body_str = body_str[:200] + "..."
                             _local_ai_state.last_error = f"HTTP Error {e.code}: {body_str}"
-                except Exception:
+                except (OSError, ValueError):
                     reason_str = " ".join(str(e.reason).split())
                     if len(reason_str) > 200:
                         reason_str = reason_str[:200] + "..."
